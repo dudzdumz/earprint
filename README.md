@@ -1,36 +1,35 @@
-# Earprint
+# Earprint v0.3.1 Experimental
 
-Earprint is a playful AI/audio-analysis web app built around Ear Boy. Upload music and generate a first-pass sonic fingerprint using real audio features from librosa.
+The album-first Earprint experiment, built separately from the untouched v0.2 checkout.
 
-## v0.2 features
+## v0.3.1
 
-- Magenta listener mode with Ear Boy pulse animation
-- Neon orange Producer Mode toggle
-- Single-track audio analysis
-- Waveform visualization
-- Mel spectrogram visualization
-- Radar-style music DNA chart
-- Timeline section scan
-- Producer notes based on audio traits
-- Batch/folder upload skeleton for albums and EPs
-- ZIP album upload skeleton
-- Spotify playlist intake skeleton
+- A physical record store with six wooden crates and sleeve-by-sleeve browsing
+- 1,019 albums derived from the 3,983-row **Shushinga Megamix** founding playlist
+- Session-specific crate ordering, so visits do not repeat the same sequence
+- Shushinga Essentials, Played Past Track Three, Buried in the Megamix, Beautiful Left Turns, After Midnight, and Maximum Texture shelves
+- Album-first discovery with real artwork resolved when a sleeve reaches the front
+- An eight-record animated vinyl bag
+- A separate turntable room with platter, tonearm, and up to five representative preview grooves
+- Local Ear Boy memory for kept albums and analyzed tracks
+- Hardened short, silent, malformed, and partially decoded audio handling
+- Restored waveform, spectrogram, timeline, traits, radar, timbre, producer notes, and project analysis
+- New spectral balance, crest factor, RMS range, and estimated-key output
+- Uploaded audio is deleted after analysis
 
-Spotify playlist links are accepted by the app, but real playlist fetching requires Spotify Web API credentials later. For now, you can paste tracks as `Artist - Title` into the optional textbox to test the metadata-analysis skeleton.
+## Run on macOS
 
-## Run backend
+Backend:
 
 ```bash
 cd backend
-py -m venv .venv
-.venv\Scripts\activate
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 uvicorn main:app --reload
 ```
 
-On macOS/Linux, use `python3` and `source .venv/bin/activate` instead.
-
-## Run frontend
+Frontend, in a second terminal:
 
 ```bash
 cd frontend
@@ -39,3 +38,66 @@ npm run dev
 ```
 
 Open `http://127.0.0.1:5173`.
+
+## Run on Windows
+
+Backend in PowerShell:
+
+```powershell
+cd backend
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn main:app --reload
+```
+
+Frontend:
+
+```powershell
+cd frontend
+npm install
+npm run dev
+```
+
+## Shushinga import
+
+The founding CSV lives at `backend/seeds/shushinga_megamix.csv`.
+
+At startup Earprint:
+
+1. Deduplicates tracks using Spotify track IDs.
+2. Groups tracks by artist and album.
+3. Measures album affinity from unique-track coverage, repeat appearances, and deep-cut weight.
+4. Builds album-level taste metadata from genres, energy, valence, instrumentalness, release era, and popularity.
+5. Generates differently shuffled store shelves for every visit.
+
+The original CSV is retained so the same importer can later accept users' Spotify playlist exports or Spotify API data.
+
+## Artwork and previews
+
+Crates are usable offline with generated sleeve treatments. When an album reaches the front or is pulled, the backend attempts an exact album match through Apple's public Search API. A successful match supplies:
+
+- High-resolution album artwork
+- Up to five representative 30-second previews
+- Store/copyright metadata
+
+The Shushinga CSV remains the authority for whether an album belongs in the store. Apple supplies a playable pressing when available.
+
+## Tests
+
+```bash
+cd backend
+python -m unittest discover -s tests -v
+
+cd ../frontend
+npm run build
+```
+
+The backend tests cover embeddings, taste memory, very short audio, silent audio, and friendly rejection of unusably tiny clips.
+
+## Current caveats
+
+- This is still a single-person local build. Ear Boy memory and the vinyl bag are not synchronized between Mac and PC.
+- Apple does not have previews for every Shushinga album, and catalog matching can occasionally choose a different edition.
+- The lightweight DSP embedding is transparent and Intel-Mac friendly, but it is not yet a pretrained CLAP/OpenL3 music embedding.
+- The CSV contains edition/remaster variation and compound artist names. v0.3.2 should add MusicBrainz release-group normalization.

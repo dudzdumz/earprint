@@ -23,6 +23,10 @@ class AudioFingerprint:
     spectrogram: list[list[float]]
     timeline: list[dict[str, Any]]
     traits: dict[str, str]
+    spectral_balance: dict[str, float]
+    dynamics: dict[str, float]
+    musical_key: dict[str, str]
+    warnings: list[str]
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -94,7 +98,8 @@ def _make_waveform(y: np.ndarray, points: int = 140) -> list[float]:
 def _make_spectrogram(y: np.ndarray, sr: int, bands: int = 32, frames: int = 72) -> list[list[float]]:
     if y.size == 0:
         return []
-    mel = librosa.feature.melspectrogram(y=y, sr=sr, n_mels=bands)
+    safe_y = _pad_signal(y, 2048)
+    mel = librosa.feature.melspectrogram(y=safe_y, sr=sr, n_mels=bands)
     db = librosa.power_to_db(mel, ref=np.max)
     db = (db - db.min()) / ((db.max() - db.min()) or 1.0)
 
@@ -118,8 +123,9 @@ def _make_timeline(y: np.ndarray, sr: int, segments: int = 5) -> list[dict[str, 
             energy = 0.0
             brightness = 0.0
         else:
-            energy = _safe_mean(librosa.feature.rms(y=chunk))
-            brightness = _safe_mean(librosa.feature.spectral_centroid(y=chunk, sr=sr))
+            safe_chunk = _pad_signal(chunk, 2048)
+            energy = _safe_mean(librosa.feature.rms(y=safe_chunk))
+            brightness = _safe_mean(librosa.feature.spectral_centroid(y=safe_chunk, sr=sr))
 
         start = (start_sample / sr)
         end = (end_sample / sr)
@@ -142,6 +148,57 @@ def _make_timeline(y: np.ndarray, sr: int, segments: int = 5) -> list[dict[str, 
         })
 
     return output
+
+
+def _pad_signal(y: np.ndarray, minimum_samples: int) -> np.ndarray:
+    if y.size >= minimum_samples:
+        return y
+    return np.pad(y, (0, minimum_samples - y.size), mode="constant")
+
+
+def _spectral_balance(y: np.ndarray, sr: int) -> dict[str, float]:
+    spectrum = np.abs(librosa.stft(_pad_signal(y, 2048))) ** 2
+    frequencies = librosa.fft_frequencies(sr=sr)
+    total = float(np.sum(spectrum)) or 1.0
+
+    def band(low: float, high: float) -> float:
+        mask = (frequencies >= low) & (frequencies < high)
+        return round(float(np.sum(spectrum[mask])) / total * 100, 2)
+
+    return {
+        "sub_bass": band(20, 80),
+        "bass": band(80, 250),
+        "low_mid": band(250, 500),
+        "mid": band(500, 2000),
+        "high_mid": band(2000, 6000),
+        "air": band(6000, sr / 2 + 1),
+    }
+
+
+def _dynamics(y: np.ndarray) -> dict[str, float]:
+    safe_y = _pad_signal(y, 2048)
+    rms_frames = librosa.feature.rms(y=safe_y)[0]
+    mean_rms = _safe_mean(rms_frames)
+    peak = float(np.max(np.abs(y))) if y.size else 0.0
+    crest = peak / mean_rms if mean_rms else 0.0
+    p95 = float(np.percentile(rms_frames, 95)) if rms_frames.size else 0.0
+    p10 = float(np.percentile(rms_frames, 10)) if rms_frames.size else 0.0
+    return {
+        "peak": round(peak, 5),
+        "crest_factor": round(crest, 2),
+        "rms_range": round(max(0.0, p95 - p10), 5),
+    }
+
+
+def _musical_key(chroma_mean: np.ndarray) -> dict[str, str]:
+    names = ["C", "C♯/D♭", "D", "D♯/E♭", "E", "F", "F♯/G♭", "G", "G♯/A♭", "A", "A♯/B♭", "B"]
+    if not chroma_mean.size or float(np.max(chroma_mean)) <= 0:
+        return {"label": "unclear", "confidence": "low"}
+    index = int(np.argmax(chroma_mean))
+    ordered = np.sort(chroma_mean)
+    separation = float(ordered[-1] - ordered[-2]) if ordered.size > 1 else 0.0
+    confidence = "high" if separation > 0.2 else "medium" if separation > 0.08 else "low"
+    return {"label": names[index], "confidence": confidence}
 
 
 def _make_mood(tempo: float, rms: float, centroid: float, zcr: float) -> dict[str, str]:
@@ -193,21 +250,51 @@ def _producer_notes(tempo: float, rms: float, centroid: float, zcr: float) -> li
 
 def analyze_audio_file(file_path: str) -> dict[str, Any]:
     """Analyze an audio file and return a first-pass Earprint fingerprint."""
-    y, sr = librosa.load(file_path, sr=None, mono=True)
+    warnings: list[str] = []
+    try:
+        y, sr = librosa.load(file_path, sr=None, mono=True)
+    except Exception as exc:
+        raise ValueError("Ear Boy could not decode this audio file. Try exporting it again as WAV, MP3, or FLAC.") from exc
+
+    if not sr or y.size == 0:
+        raise ValueError("The decoded file contains no audio samples.")
+    if not np.all(np.isfinite(y)):
+        warnings.append("Non-finite samples were repaired before analysis.")
+        y = np.nan_to_num(y, nan=0.0, posinf=0.0, neginf=0.0)
 
     duration = librosa.get_duration(y=y, sr=sr)
+    if duration < 0.1:
+        raise ValueError("This clip is too short to analyze reliably. Use at least 0.1 seconds of audio.")
+    if duration < 2:
+        warnings.append("Very short clip: rhythm, key, and section estimates may be unstable.")
+    if float(np.max(np.abs(y))) < 1e-7:
+        warnings.append("The file is effectively silent, so most musical traits are unavailable.")
+
+    analysis_y = _pad_signal(y, max(4096, int(sr * 0.25)))
 
     try:
-        tempo_result = librosa.feature.rhythm.tempo(y=y, sr=sr, aggregate=np.median)
-    except AttributeError:
-        tempo_result = librosa.beat.tempo(y=y, sr=sr, aggregate=np.median)
+        tempo_result = librosa.feature.rhythm.tempo(y=analysis_y, sr=sr, aggregate=np.median)
+    except (AttributeError, ValueError, IndexError):
+        try:
+            tempo_result = librosa.beat.tempo(y=analysis_y, sr=sr, aggregate=np.median)
+        except Exception:
+            tempo_result = np.array([])
+            warnings.append("Tempo could not be estimated for this file.")
     tempo = float(tempo_result[0]) if len(tempo_result) else 0.0
 
-    rms = librosa.feature.rms(y=y)
-    spectral_centroid = librosa.feature.spectral_centroid(y=y, sr=sr)
-    zero_crossing_rate = librosa.feature.zero_crossing_rate(y=y)
-    chroma = librosa.feature.chroma_stft(y=y, sr=sr)
-    mfcc = librosa.feature.mfcc(y=y, sr=sr, n_mfcc=13)
+    rms = librosa.feature.rms(y=analysis_y)
+    spectral_centroid = librosa.feature.spectral_centroid(y=analysis_y, sr=sr)
+    zero_crossing_rate = librosa.feature.zero_crossing_rate(y=analysis_y)
+    try:
+        chroma = librosa.feature.chroma_stft(y=analysis_y, sr=sr)
+    except (ValueError, IndexError):
+        chroma = np.zeros((12, 1))
+        warnings.append("Harmonic/key analysis was unavailable for this file.")
+    try:
+        mfcc = librosa.feature.mfcc(y=analysis_y, sr=sr, n_mfcc=13)
+    except (ValueError, IndexError):
+        mfcc = np.zeros((13, 1))
+        warnings.append("Timbre coefficients were unavailable for this file.")
 
     loudness_mean = _safe_mean(rms)
     brightness_mean = _safe_mean(spectral_centroid)
@@ -246,6 +333,10 @@ def analyze_audio_file(file_path: str) -> dict[str, Any]:
         spectrogram=_make_spectrogram(y, sr),
         timeline=_make_timeline(y, sr),
         traits=traits,
+        spectral_balance=_spectral_balance(y, sr),
+        dynamics=_dynamics(y),
+        musical_key=_musical_key(chroma_mean),
+        warnings=warnings,
     )
 
     return fingerprint.to_dict()
