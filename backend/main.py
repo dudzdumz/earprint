@@ -17,6 +17,7 @@ from pydantic import BaseModel, Field
 
 from audio_analyzer import analyze_audio_file
 from discovery import GENRES, enrich_album
+from discovery_catalog import DiscoveryCatalog
 from memory_store import EarBoyMemory
 from ml_engine import (
     EMBEDDING_VERSION,
@@ -35,10 +36,11 @@ DATA_DIR.mkdir(exist_ok=True)
 ALLOWED_EXTENSIONS = {".wav", ".mp3", ".flac", ".ogg", ".m4a", ".aac"}
 memory = EarBoyMemory(DATA_DIR / "earboy_memory.json")
 shushinga = ShushingaCatalog(BASE_DIR / "backend" / "seeds" / "shushinga_megamix.csv")
+discovery = DiscoveryCatalog(DATA_DIR / "discovery_catalog.json")
 
 app = FastAPI(
     title="Earprint Lab API",
-    version="0.3.1-experimental",
+    version="0.3.2-experimental",
     description="Local-first audio fingerprints, crate digging, taste learning, and producer comparisons.",
 )
 
@@ -57,8 +59,12 @@ app.add_middleware(
 
 
 class CrateFeedback(BaseModel):
-    reaction: str = Field(pattern="^(keep|pass|spin)$")
+    reaction: str = Field(pattern="^(push|reject|spin|keep|pass)$")
     item: dict[str, Any]
+
+
+class AlbumBatch(BaseModel):
+    ids: list[str] = Field(max_length=24)
 
 
 def _safe_name(name: str) -> str:
@@ -193,7 +199,7 @@ def _analyze_saved(
 
 @app.get("/")
 def root() -> dict[str, str]:
-    return {"message": "Earprint Lab is listening.", "version": "0.3.1-experimental"}
+    return {"message": "Earprint Lab is listening.", "version": "0.3.2-experimental"}
 
 
 @app.get("/health")
@@ -225,26 +231,41 @@ def get_memory() -> dict[str, Any]:
         "summary": memory.summary(state),
         "catalog": state["catalog"][-30:],
         "feedback": list(state["feedback"].values())[-80:],
+        "history": state.get("history", [])[-80:],
     }
 
 
 @app.get("/store")
-def record_store(seed: str = "") -> dict[str, Any]:
+async def record_store(seed: str = "") -> dict[str, Any]:
     session_seed = seed.strip() or uuid4().hex
     memory.open_session()
+    summary = memory.summary()
+    discovery_shelves = await asyncio.to_thread(
+        discovery.shelves,
+        session_seed,
+        summary.get("taste_vector", []),
+        summary.get("favorite_genres", []),
+    )
+    shushinga_shelf = shushinga.shelves(session_seed, size=14)[0]
+    shushinga_shelf = {
+        **shushinga_shelf,
+        "title": "The Shushinga Megamix",
+        "subtitle": "One founding row. The rest of the shop is allowed to wander.",
+        "divider": "FOUNDING CRATE",
+    }
     return {
-        "version": "0.3.1",
+        "version": "0.3.2",
         "session_seed": session_seed,
         "store_name": "Ear Boy's Back Room",
-        "shelves": shushinga.shelves(session_seed),
+        "shelves": [shushinga_shelf, *discovery_shelves],
         "profile": shushinga.profile(),
-        "memory": memory.summary(),
+        "memory": summary,
     }
 
 
 @app.get("/albums/{album_id}")
 async def album_detail(album_id: str) -> dict[str, Any]:
-    album = shushinga.album(album_id)
+    album = shushinga.album(album_id) or discovery.album(album_id)
     if not album:
         raise HTTPException(status_code=404, detail="That record is no longer in this crate.")
     try:
@@ -252,6 +273,24 @@ async def album_detail(album_id: str) -> dict[str, Any]:
     except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
         resolved = {**album, "catalog_status": "offline"}
     return {"album": resolved}
+
+
+@app.post("/albums/enrich")
+async def enrich_albums(batch: AlbumBatch) -> dict[str, Any]:
+    albums = [
+        album for album_id in batch.ids
+        if (album := (shushinga.album(album_id) or discovery.album(album_id)))
+    ]
+    resolved = await asyncio.gather(
+        *(asyncio.to_thread(enrich_album, album) for album in albums),
+        return_exceptions=True,
+    )
+    return {
+        "albums": [
+            result if isinstance(result, dict) else album
+            for album, result in zip(albums, resolved)
+        ]
+    }
 
 
 @app.get("/crate")
@@ -279,13 +318,26 @@ def crate_feedback(feedback: CrateFeedback) -> dict[str, Any]:
     return {"saved": True, "reaction": feedback.reaction, "memory": summary}
 
 
+@app.delete("/memory/influences/{item_id}")
+def forget_influence(item_id: str) -> dict[str, Any]:
+    return {"forgotten": item_id, "memory": memory.forget_feedback(item_id)}
+
+
 @app.get("/recommendations")
-def recommendations(limit: int = 12) -> dict[str, Any]:
+async def recommendations(limit: int = 12) -> dict[str, Any]:
     state = memory.state()
     summary = memory.summary(state)
     taste = summary["taste_vector"]
+    if not discovery.candidates():
+        await asyncio.to_thread(
+            discovery.shelves,
+            uuid4().hex,
+            taste,
+            summary.get("favorite_genres", []),
+        )
     candidates = list(state["catalog"])
     candidates.extend(entry["item"] for entry in state["feedback"].values())
+    candidates.extend(discovery.candidates())
     unique = {item["id"]: item for item in candidates}.values()
     ranked = []
     for item in unique:

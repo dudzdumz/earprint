@@ -5,6 +5,7 @@ import re
 import time
 from difflib import SequenceMatcher
 from typing import Any
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -40,13 +41,39 @@ def _request_json(url: str) -> dict[str, Any]:
         return json.load(response)
 
 
+def _cover_art(album: dict[str, Any]) -> dict[str, Any]:
+    release_group_id = album.get("musicbrainz_release_group_id")
+    if not release_group_id:
+        return {}
+    try:
+        payload = _request_json(f"https://coverartarchive.org/release-group/{release_group_id}")
+    except (HTTPError, OSError, TimeoutError, ValueError, json.JSONDecodeError):
+        return {}
+    images = payload.get("images", [])
+    front = next((image for image in images if image.get("front")), None)
+    back = next((image for image in images if image.get("back")), None)
+    media = [
+        image.get("thumbnails", {}).get("500") or image.get("image")
+        for image in images
+        if any(kind.lower() in {"medium", "disc", "tray", "booklet"} for kind in image.get("types", []))
+    ]
+    media = [image for image in media if image][:6]
+    return {
+        "artwork_url": (front or {}).get("thumbnails", {}).get("1200") or (front or {}).get("image") or album.get("artwork_url", ""),
+        "artwork_small_url": (front or {}).get("thumbnails", {}).get("500") or album.get("artwork_small_url", ""),
+        "artwork_back_url": (back or {}).get("thumbnails", {}).get("1200") or (back or {}).get("image") or "",
+        "media_images": media,
+    }
+
+
 def enrich_album(album: dict[str, Any]) -> dict[str, Any]:
-    """Resolve real cover art and representative previews only when an album is pulled."""
+    """Resolve previews and richer pressing metadata for a stocked album."""
     album_id = album["id"]
     cached = _album_cache.get(album_id)
     if cached and time.time() - cached[0] < 86400:
         return {**album, **cached[1]}
 
+    cover_art = _cover_art(album)
     query = urlencode({
         "term": f"{album['artist']} {album['title']}",
         "country": "US",
@@ -59,7 +86,7 @@ def enrich_album(album: dict[str, Any]) -> dict[str, Any]:
     candidates = payload.get("results", [])
     best = max(candidates, key=lambda item: _score_match(item, album["artist"], album["title"]), default=None)
     if not best or _score_match(best, album["artist"], album["title"]) < 0.58:
-        result = {"catalog_status": "not_found"}
+        result = {**cover_art, "catalog_status": "not_found"}
         _album_cache[album_id] = (time.time(), result)
         return {**album, **result}
 
@@ -92,7 +119,10 @@ def enrich_album(album: dict[str, Any]) -> dict[str, Any]:
     ]
     artwork = (best.get("artworkUrl100") or "").replace("100x100bb", "900x900bb")
     result = {
-        "artwork_url": artwork,
+        **cover_art,
+        "artwork_url": cover_art.get("artwork_url") or album.get("artwork_url") or artwork,
+        "artwork_small_url": cover_art.get("artwork_small_url") or album.get("artwork_small_url") or artwork,
+        "label_artwork_url": (cover_art.get("media_images") or [artwork or album.get("artwork_url", "")])[0],
         "preview_tracks": previews,
         "store_url": best.get("collectionViewUrl") or "",
         "catalog_status": "matched",

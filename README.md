@@ -1,17 +1,18 @@
-# Earprint v0.3.1 Experimental
+# Earprint v0.3.2 Experimental
 
 The album-first Earprint experiment, built separately from the untouched v0.2 checkout.
 
-## v0.3.1
+## v0.3.2
 
-- A physical record store with six wooden crates and sleeve-by-sleeve browsing
-- 1,019 albums derived from the 3,983-row **Shushinga Megamix** founding playlist
-- Session-specific crate ordering, so visits do not repeat the same sequence
-- Shushinga Essentials, Played Past Track Three, Buried in the Megamix, Beautiful Left Turns, After Midnight, and Maximum Texture shelves
-- Album-first discovery with real artwork resolved when a sleeve reaches the front
-- An eight-record animated vinyl bag
-- A separate turntable room with platter, tonearm, and up to five representative preview grooves
-- Local Ear Boy memory for kept albums and analyzed tracks
+- Top-down record bins with overlapping artwork and upward sleeve pulls
+- One founding **Shushinga Megamix** row plus five MusicBrainz-powered discovery rows
+- Cover Art Archive front, back, booklet, tray, and media imagery where available
+- Background artwork hydration so visible covers do not wait for selection
+- An eight-record animated vinyl bag that represents curiosity, not automatic approval
+- A tactile turntable room with drag-and-drop records, album-art labels, movable tonearm, and procedural needle crackle
+- Deliberate “push into Ear Boy’s ears” and “not for me” taste signals
+- Editable taste influences, musical insights, recommendation paths, and memory history
+- Shared-language metadata embeddings so genre/era connections have meaningful gravity
 - Hardened short, silent, malformed, and partially decoded audio handling
 - Restored waveform, spectrogram, timeline, traits, radar, timbre, producer notes, and project analysis
 - New spectral balance, crest factor, RMS range, and estimated-key output
@@ -69,19 +70,22 @@ At startup Earprint:
 2. Groups tracks by artist and album.
 3. Measures album affinity from unique-track coverage, repeat appearances, and deep-cut weight.
 4. Builds album-level taste metadata from genres, energy, valence, instrumentalness, release era, and popularity.
-5. Generates differently shuffled store shelves for every visit.
+5. Supplies one founding row while Ear Boy stocks the rest of the shop from external album discovery.
 
 The original CSV is retained so the same importer can later accept users' Spotify playlist exports or Spotify API data.
 
-## Artwork and previews
+## Discovery, artwork, and previews
 
-Crates are usable offline with generated sleeve treatments. When an album reaches the front or is pulled, the backend attempts an exact album match through Apple's public Search API. A successful match supplies:
+MusicBrainz release groups provide album identity for discovery stock. Cover Art Archive provides real sleeve and pressing imagery when available. Apple remains a preview source rather than the authority deciding what belongs in the shop.
+
+When an album is pulled, Earprint can add:
 
 - High-resolution album artwork
+- Back covers and pressing/media images
 - Up to five representative 30-second previews
 - Store/copyright metadata
 
-The Shushinga CSV remains the authority for whether an album belongs in the store. Apple supplies a playable pressing when available.
+External catalog responses are cached locally in `data/discovery_catalog.json`. Generated Earprint sleeves remain the fallback for missing artwork or offline use.
 
 ## Tests
 
@@ -98,6 +102,7 @@ The backend tests cover embeddings, taste memory, very short audio, silent audio
 ## Current caveats
 
 - This is still a single-person local build. Ear Boy memory and the vinyl bag are not synchronized between Mac and PC.
-- Apple does not have previews for every Shushinga album, and catalog matching can occasionally choose a different edition.
+- MusicBrainz and Cover Art Archive are public, rate-limited services. The first uncached restock can take several seconds.
+- Apple does not have previews for every album, and catalog matching can occasionally choose a different edition.
 - The lightweight DSP embedding is transparent and Intel-Mac friendly, but it is not yet a pretrained CLAP/OpenL3 music embedding.
-- The CSV contains edition/remaster variation and compound artist names. v0.3.2 should add MusicBrainz release-group normalization.
+- Existing Shushinga rows still use their imported album grouping; full migration of every founding album to MusicBrainz release-group identity remains future work.

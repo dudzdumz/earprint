@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from memory_store import EarBoyMemory
-from ml_engine import cosine_similarity, fingerprint_embedding, taste_vector
+from ml_engine import cosine_similarity, fingerprint_embedding, metadata_embedding, taste_vector
 
 
 class EmbeddingTests(unittest.TestCase):
@@ -31,13 +31,25 @@ class EmbeddingTests(unittest.TestCase):
         learned = taste_vector([bright, nearby], [opposite])
         self.assertGreater(learned[0], learned[2])
 
+    def test_metadata_embedding_rewards_shared_language(self) -> None:
+        ambient = metadata_embedding("Alice", "Night Field", "ambient drone")
+        nearby = metadata_embedding("Bob", "Quiet Static", "ambient drone")
+        distant = metadata_embedding("Carol", "Fast Teeth", "hardcore punk")
+        self.assertGreater(cosine_similarity(ambient, nearby), cosine_similarity(ambient, distant))
+
     def test_memory_persists_feedback(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             memory = EarBoyMemory(Path(directory) / "memory.json")
             item = {"id": "record-1", "genre": "ambient", "embedding": [0.2, 0.8]}
-            summary = memory.record_feedback(item, "keep")
+            summary = memory.record_feedback(item, "push")
             self.assertEqual(summary["kept"], 1)
+            self.assertEqual(summary["pushed"], 1)
             self.assertEqual(summary["favorite_genres"], ["ambient"])
+            summary = memory.record_feedback(item, "spin")
+            self.assertEqual(summary["pushed"], 1)
+            self.assertEqual(summary["spun"], 1)
+            summary = memory.forget_feedback("record-1")
+            self.assertEqual(summary["pushed"], 0)
 
 
 if __name__ == "__main__":

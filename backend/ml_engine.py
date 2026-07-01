@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import hashlib
 import math
+import re
 from statistics import mean
 from typing import Any
 
 
 EMBEDDING_VERSION = "earprint-dsp-1"
+METADATA_EMBEDDING_VERSION = "earprint-meta-2"
 
 
 def _clamp(value: float, low: float = 0.0, high: float = 1.0) -> float:
@@ -38,15 +40,17 @@ def fingerprint_embedding(fingerprint: dict[str, Any]) -> list[float]:
 
 
 def metadata_embedding(*parts: str, dimensions: int = 35) -> list[float]:
-    """Stable fallback vector for crate records that have not been analyzed locally."""
-    seed = "|".join(part.strip().lower() for part in parts if part).encode("utf-8")
-    output: list[float] = []
-    counter = 0
-    while len(output) < dimensions:
-        digest = hashlib.sha256(seed + counter.to_bytes(2, "big")).digest()
-        output.extend(byte / 255 for byte in digest)
-        counter += 1
-    return [round(value, 6) for value in output[:dimensions]]
+    """Feature-hashed metadata vector where shared words create shared gravity."""
+    text = " ".join(part.strip().lower() for part in parts if part)
+    tokens = re.findall(r"[a-z0-9]+", text)
+    tokens.extend(f"{left}_{right}" for left, right in zip(tokens, tokens[1:]))
+    output = [0.0] * dimensions
+    for token in tokens:
+        digest = hashlib.sha256(token.encode("utf-8")).digest()
+        bucket = int.from_bytes(digest[:2], "big") % dimensions
+        output[bucket] += 1.0 if "_" not in token else 0.55
+    peak = max(output, default=0.0) or 1.0
+    return [round(value / peak, 6) for value in output]
 
 
 def cosine_similarity(left: list[float], right: list[float]) -> float:
@@ -92,8 +96,8 @@ def explain_match(item: dict[str, Any], score: float, has_taste: bool) -> str:
         texture = traits.get("texture", "textured")
         brightness = traits.get("brightness", "balanced")
         tempo = traits.get("tempo", "moving")
-        return f"{round(score * 100)}% match · {brightness}, {texture}, {tempo}"
+        return f"close sonic neighbor · {brightness}, {texture}, {tempo}"
     genre = item.get("genre") or "unknown territory"
     if has_taste:
-        return f"{round(score * 100)}% taste match · a {genre} side-step"
+        return f"taste-adjacent · a {genre} side-step"
     return f"fresh pull · filed under {genre}"

@@ -9,7 +9,7 @@ from pathlib import Path
 from statistics import mean, median
 from typing import Any
 
-from ml_engine import metadata_embedding
+from ml_engine import METADATA_EMBEDDING_VERSION, metadata_embedding
 
 
 PALETTES = [
@@ -133,6 +133,7 @@ class ShushingaCatalog:
                     " ".join(primary_genres),
                     str(round(mean(_number(track.get("Energy", "")) for track in tracks))),
                 ),
+                "embedding_version": METADATA_EMBEDDING_VERSION,
             })
         return sorted(albums, key=lambda album: album["affinity_score"], reverse=True)
 

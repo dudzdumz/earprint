@@ -45,7 +45,7 @@ function Nav({ view, setView, bagCount }) {
     ['listen', 'listen'],
     ['store', 'record store'],
     ['turntable', `turntable${bagCount ? ` · ${bagCount}` : ''}`],
-    ['memory', 'ear boy remembers'],
+    ['memory', "inside ear boy's head"],
   ];
   return (
     <nav className="lab-nav" aria-label="Earprint Lab">
@@ -56,19 +56,20 @@ function Nav({ view, setView, bagCount }) {
   );
 }
 
-function Sleeve({ record, active = false, compact = false }) {
+function Sleeve({ record, active = false, compact = false, side = 'front' }) {
   const palette = record?.palette || ['#ff2f92', '#4b0035', '#ffd5e9'];
   const style = {
     '--cover-a': palette[0],
     '--cover-b': palette[1],
     '--cover-c': palette[2],
-    backgroundImage: record?.artwork_url ? `url("${record.artwork_url}")` : undefined,
   };
+  const imageUrl = side === 'back' ? record?.artwork_back_url : (record?.artwork_small_url || record?.artwork_url);
   return (
     <div className={`sleeve-stack ${active ? 'active' : ''} ${compact ? 'compact' : ''}`}>
-      <div className="vinyl"><span /></div>
-      <div className={`sleeve pattern-${record?.pattern || 'rings'} ${record?.artwork_url ? 'has-art' : ''}`} style={style}>
-        {!record?.artwork_url && (
+      {active && <div className="vinyl"><span style={{ backgroundImage: (record?.label_artwork_url || record?.artwork_url) ? `url("${record?.label_artwork_url || record?.artwork_url}")` : undefined }} /></div>}
+      <div className={`sleeve pattern-${record?.pattern || 'rings'} ${imageUrl ? 'has-art' : ''}`} style={style}>
+        {imageUrl && <img src={imageUrl} alt={`${side} cover of ${record?.title} by ${record?.artist}`} loading="eager" onError={(event) => { event.currentTarget.style.display = 'none'; event.currentTarget.parentElement?.classList.remove('has-art'); }} />}
+        {!imageUrl && (
           <>
             <div className="cover-mark" />
             <div className="cover-type"><b>{record?.title}</b><span>{record?.artist}</span></div>
@@ -91,70 +92,62 @@ function VinylBag({ albums, onOpen }) {
   );
 }
 
-function CrateShelf({ shelf, resolveAlbum, onPull }) {
-  const [index, setIndex] = useState(0);
+function CrateShelf({ shelf, onPull }) {
   const albums = shelf.albums || [];
-  const current = albums[index];
-
-  useEffect(() => {
-    if (current) resolveAlbum(current);
-  }, [current?.id, index, albums, resolveAlbum]);
-
-  function move(direction) {
-    setIndex((value) => (value + direction + albums.length) % albums.length);
-  }
 
   return (
     <article className="physical-crate">
       <header>
         <div><span>{shelf.divider}</span><h2>{shelf.title}</h2><p>{shelf.subtitle}</p></div>
-        <div className="crate-counter">{index + 1}/{albums.length}</div>
+        <div className="crate-counter">{albums.length} sleeves</div>
       </header>
-      <div className="crate-lip">
-        <button className="flip-arrow left" onClick={() => move(-1)} aria-label={`Previous album in ${shelf.title}`}>‹</button>
-        <div className="crate-sleeves">
-          {[-3, -2, -1, 0, 1, 2, 3].map((offset) => {
-            const albumIndex = (index + offset + albums.length) % albums.length;
-            const album = albums[albumIndex];
-            return (
-              <button
-                key={`${album?.id}-${offset}`}
-                className={`crate-sleeve ${offset === 0 ? 'front' : ''}`}
-                style={{ '--offset': offset }}
-                onClick={() => offset === 0 ? onPull(album) : setIndex(albumIndex)}
-                aria-label={offset === 0 ? `Pull ${album?.title} by ${album?.artist}` : `Flip to ${album?.title}`}
-              >
-                <Sleeve record={album} compact />
-              </button>
-            );
-          })}
+      <div className="topdown-bin">
+        <div className="rack-divider"><span>{shelf.divider}</span></div>
+        <div className="topdown-sleeves" role="list">
+          {albums.map((album, index) => (
+            <button
+              key={album.id}
+              role="listitem"
+              className="topdown-sleeve"
+              style={{ '--sleeve-index': index, '--sleeve-lean': `${(index % 5) - 2}deg` }}
+              onClick={() => onPull(album)}
+              aria-label={`Pull ${album.title} by ${album.artist}`}
+            >
+              <Sleeve record={album} compact />
+              <span><b>{album.title}</b><small>{album.artist}</small></span>
+            </button>
+          ))}
         </div>
-        <button className="flip-arrow right" onClick={() => move(1)} aria-label={`Next album in ${shelf.title}`}>›</button>
-        <div className="wood-grain"><span>{shelf.divider}</span></div>
+        <div className="bin-front"><span>drag sideways to dig · pull upward to inspect</span></div>
       </div>
-      {current && <p className="now-facing"><b>{current.title}</b> · {current.artist}</p>}
     </article>
   );
 }
 
 function PulledAlbum({ album, loading, inBag, onClose, onBag }) {
+  const [side, setSide] = useState('front');
+  useEffect(() => setSide('front'), [album?.id]);
   if (!album) return null;
   return (
     <div className="pull-backdrop" onClick={onClose}>
       <section className="pulled-album" onClick={(event) => event.stopPropagation()}>
         <button className="close-pull" onClick={onClose}>put back ×</button>
-        <div className="pulled-sleeve"><Sleeve record={album} active /></div>
+        <div className="pulled-sleeve">
+          <Sleeve record={album} active side={side} />
+          {album.artwork_back_url && <button className="flip-sleeve" onClick={() => setSide(side === 'front' ? 'back' : 'front')}>show {side === 'front' ? 'back' : 'front'} sleeve</button>}
+        </div>
         <div className="liner-notes">
           <p className="eyebrow">pulled from {album.source}</p>
           <h2>{album.title}</h2>
           <h3>{album.artist}</h3>
-          <p>{album.year || 'year unknown'} · {album.genre} · {album.track_count_in_megamix} tracks in the Megamix</p>
+          <p>{album.year || 'year unknown'} · {album.genre}{album.track_count_in_megamix ? ` · ${album.track_count_in_megamix} tracks in the Megamix` : ''}</p>
           <blockquote>{album.staff_note}</blockquote>
           <div className="album-tags">{album.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
+          {!!album.media_images?.length && <div className="pressing-gallery">{album.media_images.map((image, index) => <img key={image} src={image} alt={`Pressing artwork ${index + 1} for ${album.title}`} />)}</div>}
           {loading && <p className="catalog-search">Ear Boy is checking the sleeve and finding a playable pressing…</p>}
           {!loading && album.catalog_status === 'not_found' && <p className="catalog-search">No preview pressing found. The sleeve can still come home.</p>}
           <button className={`bag-it ${inBag ? 'already-bagged' : ''}`} onClick={() => onBag(album)} disabled={inBag}>
-            {inBag ? 'already in your vinyl bag' : 'slide into vinyl bag'}
+            {inBag ? 'shortlisted in your vinyl bag' : 'slide into vinyl bag · no commitment yet'}
           </button>
         </div>
       </section>
@@ -171,7 +164,31 @@ function RecordStore({ bag, setBag, setView, setMemory }) {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    api('/store').then((data) => { setStore(data); setMemory(data.memory); }).catch((err) => setError(err.message));
+    api('/store').then((data) => {
+      setStore(data);
+      setMemory(data.memory);
+      const unresolved = data.shelves
+        .flatMap((shelf) => shelf.albums)
+        .filter((album) => !album.artwork_url)
+        .map((album) => album.id)
+        .slice(0, 24);
+      if (!unresolved.length) return;
+      api('/albums/enrich', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: unresolved }),
+      }).then((result) => {
+        const hydrated = Object.fromEntries((result.albums || []).map((album) => [album.id, album]));
+        Object.assign(resolvedRef.current, hydrated);
+        setStore((current) => current ? ({
+          ...current,
+          shelves: current.shelves.map((shelf) => ({
+            ...shelf,
+            albums: shelf.albums.map((album) => hydrated[album.id] || album),
+          })),
+        }) : current);
+      }).catch(() => {});
+    }).catch((err) => setError(err.message));
   }, [setMemory]);
 
   const resolveAlbum = useCallback(async (album) => {
@@ -206,24 +223,19 @@ function RecordStore({ bag, setBag, setView, setMemory }) {
   function addToBag(album) {
     if (bag.some((item) => item.id === album.id) || bag.length >= 8) return;
     setBag([...bag, album]);
-    api('/crate/feedback', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ reaction: 'keep', item: album }),
-    }).then((data) => setMemory(data.memory)).catch(() => {});
   }
 
   return (
     <section className="record-store">
       <header className="store-marquee">
-        <div><p className="eyebrow">earprint v0.3.1 · founding collection</p><h1>Ear Boy’s Back Room</h1><p>Flip slowly. Pull a sleeve because it speaks first. Metadata can wait.</p></div>
+        <div><p className="eyebrow">earprint v0.3.2 · the store is learning</p><h1>Ear Boy’s Back Room</h1><p>Dig from above. The Megamix gets one row; the rest of the shop wanders around what you deliberately teach Ear Boy.</p></div>
         <Mascot small />
       </header>
       {store && <div className="store-stats"><span>{store.profile.album_count} albums from the Megamix</span><span>{store.profile.deep_cut_count} dusty finds</span><span>{store.profile.full_album_count} whole-record favorites</span></div>}
       {error && <p className="error-message">{error}</p>}
       {!store && !error && <div className="crate-loading"><Mascot listening small /><b>Unlocking the back room…</b></div>}
       <div className="store-floor">
-        {store?.shelves.map((shelf) => <CrateShelf key={shelf.id} shelf={shelf} resolveAlbum={resolveAlbum} onPull={pull} />)}
+        {store?.shelves.map((shelf) => <CrateShelf key={shelf.id} shelf={shelf} onPull={pull} />)}
       </div>
       <VinylBag albums={bag} onOpen={() => setView('turntable')} />
       <PulledAlbum
@@ -237,9 +249,12 @@ function RecordStore({ bag, setBag, setView, setMemory }) {
   );
 }
 
-function TurntableRoom({ bag, setBag }) {
+function TurntableRoom({ bag, setBag, setMemory }) {
   const [selectedId, setSelectedId] = useState(bag[0]?.id || '');
   const [playing, setPlaying] = useState(null);
+  const [needlePosition, setNeedlePosition] = useState(22);
+  const [pushing, setPushing] = useState(false);
+  const [message, setMessage] = useState('');
   const audioRef = useRef(null);
   const selected = bag.find((album) => album.id === selectedId) || bag[0];
 
@@ -247,13 +262,69 @@ function TurntableRoom({ bag, setBag }) {
     if (!selectedId && bag[0]) setSelectedId(bag[0].id);
   }, [bag, selectedId]);
 
+  function needleNoise(intensity = 1) {
+    const AudioContext = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContext) return;
+    const context = new AudioContext();
+    const duration = 0.8 + Math.random() * 0.85;
+    const buffer = context.createBuffer(1, context.sampleRate * duration, context.sampleRate);
+    const channel = buffer.getChannelData(0);
+    for (let index = 0; index < channel.length; index += 1) {
+      const crackle = Math.random() < 0.004 + intensity * 0.004 ? (Math.random() * 2 - 1) * 0.9 : 0;
+      const hiss = (Math.random() * 2 - 1) * 0.035;
+      channel[index] = (hiss + crackle) * (1 - index / channel.length);
+    }
+    const source = context.createBufferSource();
+    const filter = context.createBiquadFilter();
+    const gain = context.createGain();
+    source.buffer = buffer;
+    filter.type = 'lowpass';
+    filter.frequency.value = 5200 + Math.random() * 2400;
+    gain.gain.setValueAtTime(0.2 * intensity, context.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + duration);
+    source.connect(filter).connect(gain).connect(context.destination);
+    source.start();
+    source.onended = () => context.close();
+  }
+
+  async function remember(reaction) {
+    if (!selected) return;
+    if (reaction === 'push') setPushing(true);
+    try {
+      const data = await api('/crate/feedback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reaction, item: selected }),
+      });
+      setMemory(data.memory);
+      setMessage(reaction === 'push' ? 'Ear Boy felt that. The shop will bend toward it.' : 'Noted gently. The shop will lean away, not slam the door.');
+    } catch {
+      setMessage('Ear Boy missed that signal. Try once more.');
+    } finally {
+      window.setTimeout(() => setPushing(false), 900);
+    }
+  }
+
   function spin(track) {
     audioRef.current?.pause();
+    needleNoise(1);
     const player = new Audio(track.preview_url);
+    player.volume = 0.94;
     player.onended = () => setPlaying(null);
     audioRef.current = player;
     setPlaying(track);
     player.play().catch(() => {});
+    api('/crate/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reaction: 'spin', item: selected }),
+    }).then((data) => setMemory(data.memory)).catch(() => {});
+  }
+
+  function chooseAlbum(albumId) {
+    audioRef.current?.pause();
+    setPlaying(null);
+    setSelectedId(albumId);
   }
 
   function removeSelected() {
@@ -267,41 +338,69 @@ function TurntableRoom({ bag, setBag }) {
   useEffect(() => () => audioRef.current?.pause(), []);
 
   if (!bag.length) {
-    return <section className="empty-turntable"><Mascot small /><p className="eyebrow">turntable room</p><h1>Your bag is light.</h1><p>Pull a few records from the store first. Half the magic is carrying them here.</p></section>;
+    return <section className="empty-turntable"><Mascot small /><p className="eyebrow">turntable room</p><h1>Your bag is light.</h1><p>Pull a few records from the store first. Carrying means curiosity; only pushing one into Ear Boy’s ears teaches him.</p></section>;
   }
 
   return (
-    <section className="turntable-room">
-      <header><div><p className="eyebrow">the listening booth</p><h1>Drop the needle.</h1><p>No scores yet. Give the record a clean first spin.</p></div><Mascot small listening={Boolean(playing)} /></header>
+    <section className={`turntable-room ${pushing ? 'feeding-earboy' : ''}`}>
+      <header><div><p className="eyebrow">the listening booth · taste laboratory</p><h1>Spin it. Then mean it.</h1><p>Your bag is a shortlist. Push only the records you truly want shaping the next restock.</p></div><Mascot small listening={Boolean(playing) || pushing} /></header>
       <div className="booth">
         <aside className="bag-rack">
           <h2>your vinyl bag</h2>
+          <p className="bag-instruction">Drag a sleeve onto the platter, or click it.</p>
           {bag.map((album) => (
-            <button key={album.id} className={selected?.id === album.id ? 'active' : ''} onClick={() => { setSelectedId(album.id); setPlaying(null); }}>
+            <button
+              key={album.id}
+              draggable
+              className={selected?.id === album.id ? 'active' : ''}
+              onDragStart={(event) => event.dataTransfer.setData('text/earprint-album', album.id)}
+              onClick={() => chooseAlbum(album.id)}
+            >
               <Sleeve record={album} compact /><span><b>{album.title}</b><small>{album.artist}</small></span>
             </button>
           ))}
         </aside>
         <div className="turntable-console">
-          <div className={`platter ${playing ? 'spinning' : ''}`}>
-            <div className="record-disc" style={{ '--label': selected?.palette?.[0] || '#ff3b9d' }}>
+          <div
+            className={`platter ${playing ? 'spinning' : ''}`}
+            onDragOver={(event) => event.preventDefault()}
+            onDrop={(event) => chooseAlbum(event.dataTransfer.getData('text/earprint-album'))}
+          >
+            <div className="record-disc" style={{ '--label': selected?.palette?.[0] || '#ff3b9d', '--label-art': `url("${selected?.label_artwork_url || selected?.artwork_url || ''}")` }}>
               <span>{selected?.title}</span>
             </div>
-            <div className={`tonearm ${playing ? 'dropped' : ''}`}><i /></div>
+            <div className={`tonearm ${playing ? 'dropped' : ''}`} style={{ '--needle-position': needlePosition }}><i /></div>
           </div>
+          <label className="needle-slider">
+            move the tonearm
+            <input type="range" min="8" max="72" value={needlePosition} onChange={(event) => { setNeedlePosition(Number(event.target.value)); needleNoise(.5); }} />
+          </label>
           <div className="now-spinning">
             <p>{playing ? 'now spinning' : 'on the platter'}</p>
             <h2>{selected?.title}</h2><h3>{selected?.artist}</h3>
             {playing && <b>{playing.title}</b>}
           </div>
-          {playing && <button className="stop-preview" onClick={() => { audioRef.current?.pause(); setPlaying(null); }}>lift the needle</button>}
+          {playing && <button className="stop-preview" onClick={() => { audioRef.current?.pause(); setPlaying(null); needleNoise(.35); }}>lift the needle</button>}
           <div className="needle-tracks">
             {(selected?.preview_tracks || []).length ? selected.preview_tracks.map((track, index) => (
               <button key={`${track.title}-${index}`} className={playing?.preview_url === track.preview_url ? 'active' : ''} onClick={() => spin(track)}>
                 <span>{track.track_number || index + 1}</span><b>{track.title}</b><i>drop here</i>
               </button>
-            )) : <p>This pressing has no preview grooves. The album remains in your bag for later.</p>}
+            )) : <p>This pressing has no preview grooves. You can still push it if the record already means something to you.</p>}
           </div>
+          <div className="earboy-feed">
+            <div><Mascot small listening={pushing} /><span className="feed-slot">PUSH HERE</span></div>
+            <div>
+              <p className="eyebrow">teach the creature</p>
+              <h3>Does this belong inside Ear Boy’s head?</h3>
+              <p>Push is a strong yes. “Not for me” is a light negative. Returning it is neutral.</p>
+              <div className="taste-actions">
+                <button className="push-record" onClick={() => remember('push')}>push into his ears</button>
+                <button onClick={() => remember('reject')}>not for me</button>
+              </div>
+            </div>
+          </div>
+          {message && <p className="memory-message">{message}</p>}
           <button className="return-record" onClick={removeSelected}>return this record to the store</button>
         </div>
       </div>
@@ -404,7 +503,7 @@ function ListenLab({ producerMode, setMemory }) {
       <div className="listen-hero">
         <Mascot listening={status === 'loading'} />
         <br />
-        <p className="eyebrow">v0.3.1 experimental listening room</p>
+        <p className="eyebrow">v0.3.2 experimental listening room</p>
         <h1>Earprint</h1>
         <br />
         <p>Every track becomes a private sonic fingerprint. Audio is deleted after analysis; the musical shape stays local.</p>
@@ -434,22 +533,59 @@ function ListenLab({ producerMode, setMemory }) {
 function MemoryRoom({ memory, refreshMemory }) {
   const [details, setDetails] = useState(null);
   const [recommendations, setRecommendations] = useState([]);
-  useEffect(() => {
+  const load = useCallback(() => {
     Promise.all([api('/memory'), api('/recommendations?limit=12')]).then(([memoryData, recData]) => {
       setDetails(memoryData); setRecommendations(recData.recommendations || []); refreshMemory(memoryData.summary);
     }).catch(() => {});
   }, [refreshMemory]);
+
+  useEffect(() => load(), [load]);
+
+  function forget(itemId) {
+    api(`/memory/influences/${itemId}`, { method: 'DELETE' }).then(load).catch(() => {});
+  }
+
+  const influences = (details?.feedback || []).filter((entry) => ['push', 'keep'].includes(entry.reaction)).reverse();
+  const history = [...(details?.history || [])].reverse().slice(0, 12);
   return (
     <section className="memory-room">
-      <header><Mascot small /><div><p className="eyebrow">Ear Boy’s little notebook</p><h1>Your taste has fingerprints.</h1><p>{memory?.message}</p></div></header>
+      <header><Mascot small listening={Boolean(memory?.pushed)} /><div><p className="eyebrow">inside the creature · editable memory</p><h1>What Ear Boy hears in you.</h1><p>{memory?.message}</p></div></header>
       <div className="memory-stats">
-        {[['keepers', memory?.kept], ['spins', memory?.spun], ['your tracks', memory?.catalog_size], ['store visits', memory?.sessions]].map(([label, value]) => <div key={label}><b>{value || 0}</b><span>{label}</span></div>)}
+        {[['records pushed', memory?.pushed], ['curious spins', memory?.spun], ['your analyzed tracks', memory?.catalog_size], ['store visits', memory?.sessions]].map(([label, value]) => <div key={label}><b>{value || 0}</b><span>{label}</span></div>)}
       </div>
-      <div className="taste-map lab-card"><label>current taste silhouette</label><div className="taste-lines">{(memory?.taste_vector || []).slice(0, 24).map((value, i) => <i key={i} style={{ height: `${20 + value * 80}%` }} />)}</div><p>{memory?.favorite_genres?.length ? `Gravity: ${memory.favorite_genres.join(' · ')}` : 'No genre gravity yet. That is a beautiful blank page.'}</p></div>
-      <h2 className="room-title">Pulled toward you</h2>
+      <div className="memory-grid">
+        <article className="brain-card">
+          <p className="eyebrow">current gravity</p>
+          <h2>{memory?.favorite_genres?.length ? memory.favorite_genres.join(' · ') : 'A beautiful blank page'}</h2>
+          <div className="insight-list">{(memory?.insights || []).map((insight) => <p key={insight}>{insight}</p>)}</div>
+        </article>
+        <article className="brain-card">
+          <p className="eyebrow">how learning works</p>
+          <h2>Attention is not approval.</h2>
+          <p>Bagging is curiosity. Spinning is exploration. Only a deliberate push changes the store’s center of gravity.</p>
+          <details><summary>show the nerdy 35-part taste signal</summary><div className="taste-lines">{(memory?.taste_vector || []).slice(0, 35).map((value, i) => <i key={i} style={{ height: `${12 + value * 88}%` }} />)}</div></details>
+        </article>
+      </div>
+      <h2 className="room-title">The records shaping Ear Boy</h2>
+      <div className="influence-rack">
+        {influences.map((entry) => (
+          <article key={entry.item.id}>
+            <Sleeve record={entry.item} compact />
+            <div><h3>{entry.item.title}</h3><p>{entry.item.artist}</p><small>{entry.item.genre || 'unfiled influence'}</small></div>
+            <button onClick={() => forget(entry.item.id)}>let this influence fade</button>
+          </article>
+        ))}
+        {!influences.length && <p>No pushed records yet. Carry freely; commit carefully.</p>}
+      </div>
+      <h2 className="room-title">How the shop is bending</h2>
       <div className="recommendation-rack">
         {recommendations.map((record) => <article key={record.id}><Sleeve record={record} /><h3>{record.title}</h3><p>{record.artist}</p><span>{record.match_reason}</span></article>)}
-        {!recommendations.length && <p>Take a few records home or analyze your own tracks. Recommendations will grow here.</p>}
+        {!recommendations.length && <p>Push a few records or analyze your own tracks. This path will begin to branch.</p>}
+      </div>
+      <h2 className="room-title">Recent signals</h2>
+      <div className="memory-timeline">
+        {history.map((entry, index) => <div key={`${entry.at}-${index}`}><i /><span>{entry.reaction}</span><b>{entry.title}</b><small>{entry.artist}</small></div>)}
+        {!history.length && <p>Nothing recorded yet. Ear Boy is waiting without judgment.</p>}
       </div>
       {!!details?.catalog?.length && <p className="privacy-note">Stored locally: {details.catalog.length} fingerprints. Uploaded audio itself is not retained.</p>}
     </section>
@@ -479,9 +615,9 @@ function App() {
       <Nav view={view} setView={setView} bagCount={bag.length} />
       {view === 'listen' && <ListenLab producerMode={producerMode} setMemory={setMemory} />}
       {view === 'store' && <RecordStore bag={bag} setBag={setBag} setView={setView} setMemory={setMemory} />}
-      {view === 'turntable' && <TurntableRoom bag={bag} setBag={setBag} />}
+      {view === 'turntable' && <TurntableRoom bag={bag} setBag={setBag} setMemory={setMemory} />}
       {view === 'memory' && <MemoryRoom memory={memory} refreshMemory={refreshMemory} />}
-      <footer>Earprint v0.3.1 · local-first taste intelligence · strange on purpose</footer>
+      <footer>Earprint v0.3.2 · the taste algorithm quietly stocks the store · strange on purpose</footer>
     </main>
   );
 }
