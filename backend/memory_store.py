@@ -20,6 +20,13 @@ DEFAULT_STATE = {
 }
 
 
+def _push_intensity(item: dict[str, Any], default: int = 72) -> int:
+    try:
+        return max(1, min(100, int(item.get("push_intensity", default) or default)))
+    except (TypeError, ValueError):
+        return default
+
+
 class EarBoyMemory:
     def __init__(self, path: Path):
         self.path = path
@@ -126,11 +133,13 @@ class EarBoyMemory:
             "catalog_size": len(state["catalog"]),
             "kept": len(likes),
             "pushed": len(likes),
+            "average_push_intensity": self._average_push_intensity(likes),
             "passed": len(dislikes),
             "spun": len(spins),
             "favorite_genres": favorite_genres,
             "taste_vector": taste_vector(liked_vectors, disliked_vectors),
             "insights": self._insights(likes, spins),
+            "taste_analysis": self._taste_analysis(likes, spins, dislikes),
             "message": self._message(len(likes), favorite_genres),
         }
 
@@ -143,6 +152,14 @@ class EarBoyMemory:
         if genres:
             return f"Your crate is bending toward {', '.join(genres[:2])}, with room for a left turn."
         return "Your taste profile is taking shape without becoming a cage."
+
+    @staticmethod
+    def _average_push_intensity(likes: list[dict[str, Any]]) -> int:
+        values = [
+            _push_intensity(entry["item"])
+            for entry in likes
+        ]
+        return round(sum(values) / len(values)) if values else 0
 
     @staticmethod
     def _insights(likes: list[dict[str, Any]], spins: list[dict[str, Any]]) -> list[str]:
@@ -167,3 +184,114 @@ class EarBoyMemory:
             insights.append("You explore more widely than you commit. Ear Boy is keeping that distinction intact.")
         insights.append("The store changes from deliberate pushes, never from merely carrying a sleeve.")
         return insights
+
+    @staticmethod
+    def _taste_analysis(
+        likes: list[dict[str, Any]],
+        spins: list[dict[str, Any]],
+        dislikes: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        if not likes:
+            return {
+                "headline": "Ear Boy has not swallowed enough records yet.",
+                "story": "Push albums that feel genuinely yours. The analysis gets strange and specific once there is a small constellation to compare.",
+                "texture_words": [],
+                "patterns": ["Curiosity lives in the bag and on the turntable; commitment only happens when you push."],
+                "contrasts": [],
+                "because_you_like": [],
+            }
+
+        liked_items = [entry["item"] for entry in likes]
+        spun_items = [entry["item"] for entry in spins]
+        disliked_items = [entry["item"] for entry in dislikes]
+        genres = [
+            genre
+            for item in liked_items
+            for genre in (item.get("genres") or [item.get("genre")])
+            if genre
+        ]
+        artists = [item.get("artist") for item in liked_items if item.get("artist")]
+        years = [item.get("year") for item in liked_items if isinstance(item.get("year"), int)]
+        genre_counts = {genre: genres.count(genre) for genre in set(genres)}
+        artist_counts = {artist: artists.count(artist) for artist in set(artists)}
+        top_genres = sorted(genre_counts, key=genre_counts.get, reverse=True)[:5]
+        top_artists = sorted(artist_counts, key=artist_counts.get, reverse=True)[:4]
+
+        texture_map = {
+            "pop": "glossy hooks",
+            "dance": "body-first momentum",
+            "house": "club pressure",
+            "electronic": "synthetic color",
+            "ambient": "foggy space",
+            "metal": "compressed force",
+            "rock": "guitar-shaped drama",
+            "rap": "voice-forward rhythm",
+            "hip hop": "voice-forward rhythm",
+            "jazz": "loose harmonic movement",
+            "experimental": "beautiful wrongness",
+            "noise": "abrasive texture",
+            "shoegaze": "blurred walls of sound",
+            "soundtrack": "cinematic scale",
+            "emo": "emotional overexposure",
+        }
+        texture_words: list[str] = []
+        for genre in top_genres:
+            lower = genre.lower()
+            for key, label in texture_map.items():
+                if key in lower and label not in texture_words:
+                    texture_words.append(label)
+        if not texture_words:
+            texture_words = ["records with a private internal weather", "albums that feel chosen by instinct"]
+
+        era_line = ""
+        if years:
+            low, high = min(years), max(years)
+            era_line = f"Your pushed records currently stretch from {low} to {high}, so Ear Boy is reading taste as a timeline instead of a single era."
+
+        patterns = []
+        if top_genres:
+            patterns.append(f"The loudest genre gravity is {', '.join(top_genres[:3])}.")
+        if top_artists:
+            patterns.append(f"Recurring artist gravity: {', '.join(top_artists)}.")
+        intense = [item for item in liked_items if _push_intensity(item) >= 88]
+        if intense:
+            patterns.append(f"Identity-level pushes are making {', '.join(item.get('title', 'a record') for item in intense[:3])} unusually loud in Ear Boy's head.")
+        if era_line:
+            patterns.append(era_line)
+        if len(spun_items) > len(liked_items):
+            patterns.append("You audition more records than you endorse, which tells Ear Boy to keep discovery wide but recommendations selective.")
+        if disliked_items:
+            rejected_genres = [
+                item.get("genre")
+                for item in disliked_items
+                if item.get("genre")
+            ][:3]
+            if rejected_genres:
+                patterns.append(f"Recent no-signals are steering the store away from {', '.join(rejected_genres)}.")
+
+        contrasts = []
+        if len(set(top_genres)) >= 3:
+            contrasts.append("Your taste is not one lane; it is a set of scenes that share a feeling.")
+        if any("pop" in genre.lower() for genre in top_genres) and any(("metal" in genre.lower() or "noise" in genre.lower()) for genre in top_genres):
+            contrasts.append("There is a shiny-vs-violent split: polished surfaces can coexist with harsh impact.")
+        if any("ambient" in genre.lower() for genre in top_genres) and any(("dance" in genre.lower() or "house" in genre.lower()) for genre in top_genres):
+            contrasts.append("You seem to like both room tone and body motion: atmosphere matters even when rhythm leads.")
+
+        because_you_like = [
+            f"Because you push {genre}, Ear Boy will look for records with {texture_words[min(index, len(texture_words) - 1)]}."
+            for index, genre in enumerate(top_genres[:4])
+        ]
+
+        headline = f"Ear Boy hears {texture_words[0]} threaded through {top_genres[0] if top_genres else 'your chosen records'}."
+        story = (
+            "The current fingerprint is built only from deliberate pushes. "
+            f"It suggests you are not just collecting genres; you are collecting {', '.join(texture_words[:3])}."
+        )
+        return {
+            "headline": headline,
+            "story": story,
+            "texture_words": texture_words,
+            "patterns": patterns,
+            "contrasts": contrasts,
+            "because_you_like": because_you_like,
+        }

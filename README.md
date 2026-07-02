@@ -1,10 +1,17 @@
-# Earprint v0.3.2 Experimental
+# Earprint v0.3.3 Experimental
 
 The album-first Earprint experiment, built separately from the untouched v0.2 checkout.
 
-## v0.3.2
+## v0.3.3
 
-- Top-down record bins with overlapping artwork and upward sleeve pulls
+- A Three.js / React Three Fiber record-store room with real 3D shelf bays and sleeve objects
+- Purple/magenta store furniture that stays closer to Earprint's core visual identity
+- Refreshable store stock with a charming special-order flow: ask Ear Boy to order a missing record, then refresh
+- Search that points the room toward a shelf instead of becoming a generic results page
+- Spotify, Bandcamp, and Apple Music external listen links for pulled/spun records
+- Push intensity gauge: a speedometer-like radar you set before teaching Ear Boy how strongly a record matters
+- Optional Genius metadata context through `GENIUS_ACCESS_TOKEN`; lyrics stay on Genius and are not stored or reproduced
+- A larger "Inside Ear Boy's Head" taste read with texture words, contradictions, personal patterns, and "because you like..." explanations
 - One founding **Shushinga Megamix** row plus five MusicBrainz-powered discovery rows
 - Cover Art Archive front, back, booklet, tray, and media imagery where available
 - Background artwork hydration so visible covers do not wait for selection
@@ -87,6 +94,16 @@ When an album is pulled, Earprint can add:
 
 External catalog responses are cached locally in `data/discovery_catalog.json`. Generated Earprint sleeves remain the fallback for missing artwork or offline use.
 
+## Optional metadata integrations
+
+Genius is optional. If you want Earprint to fetch Genius page metadata, set:
+
+```text
+GENIUS_ACCESS_TOKEN
+```
+
+Without that variable, Earprint still runs normally and shows a Genius search link.
+
 ## Tests
 
 ```bash
@@ -104,5 +121,6 @@ The backend tests cover embeddings, taste memory, very short audio, silent audio
 - This is still a single-person local build. Ear Boy memory and the vinyl bag are not synchronized between Mac and PC.
 - MusicBrainz and Cover Art Archive are public, rate-limited services. The first uncached restock can take several seconds.
 - Apple does not have previews for every album, and catalog matching can occasionally choose a different edition.
+- Three.js makes the frontend bundle larger than the earlier flat React prototype.
 - The lightweight DSP embedding is transparent and Intel-Mac friendly, but it is not yet a pretrained CLAP/OpenL3 music embedding.
 - Existing Shushinga rows still use their imported album grouping; full migration of every founding album to MusicBrainz release-group identity remains future work.

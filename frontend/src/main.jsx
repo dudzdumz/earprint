@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { Canvas } from '@react-three/fiber';
+import { Html, OrbitControls } from '@react-three/drei';
 import './styles.css';
 import earboy from './assets/earboy.png';
 
@@ -20,6 +22,39 @@ function formatNumber(value, digits = 2) {
 function secondsToStamp(seconds) {
   const value = Number(seconds) || 0;
   return `${Math.floor(value / 60)}:${Math.floor(value % 60).toString().padStart(2, '0')}`;
+}
+
+function listenLinks(album = {}) {
+  const query = encodeURIComponent(`${album.artist || ''} ${album.title || ''}`.trim());
+  return [
+    ['Spotify', album.spotify_url || album.external_search_urls?.spotify || `https://open.spotify.com/search/${query}`],
+    ['Bandcamp', album.bandcamp_url || album.external_search_urls?.bandcamp || `https://bandcamp.com/search?q=${query}`],
+    ['Apple Music', album.apple_music_url || album.store_url || album.external_search_urls?.apple_music || `https://music.apple.com/us/search?term=${query}`],
+  ];
+}
+
+function ListenElsewhere({ album }) {
+  if (!album) return null;
+  return (
+    <div className="listen-elsewhere">
+      <p className="eyebrow">play the whole thing elsewhere</p>
+      <div>
+        {listenLinks(album).map(([label, href]) => (
+          <a key={label} href={href} target="_blank" rel="noreferrer">{label}</a>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function preloadImages(urls = []) {
+  const unique = [...new Set(urls.filter(Boolean))];
+  return Promise.all(unique.map((url) => new Promise((resolve) => {
+    const image = new Image();
+    image.onload = resolve;
+    image.onerror = resolve;
+    image.src = url;
+  })));
 }
 
 function Mascot({ listening, small = false }) {
@@ -124,9 +159,196 @@ function CrateShelf({ shelf, onPull }) {
   );
 }
 
+function RecordBinShelf({ shelf, onPull }) {
+  const albums = shelf.albums || [];
+  const [activeIndex, setActiveIndex] = useState(0);
+  const binRef = useRef(null);
+
+  function updateActiveFromPointer(event) {
+    if (!albums.length || !binRef.current) return;
+    const rect = binRef.current.getBoundingClientRect();
+    const y = Math.max(0, Math.min(rect.height, event.clientY - rect.top));
+    const index = Math.min(albums.length - 1, Math.floor((y / rect.height) * albums.length));
+    setActiveIndex(index);
+  }
+
+  return (
+    <article id={`shelf-${shelf.id}`} className={`physical-crate ${shelf.highlighted ? 'shelf-found' : ''}`}>
+      <header>
+        <div><span>{shelf.divider}</span><h2>{shelf.title}</h2><p>{shelf.subtitle}</p></div>
+        <div className="crate-counter">{albums.length} sleeves</div>
+      </header>
+      <div ref={binRef} className="record-browser-bin" onPointerMove={updateActiveFromPointer} onPointerLeave={() => setActiveIndex(0)}>
+        <div className="bin-label"><span>{shelf.divider}</span><b>{shelf.title}</b></div>
+        <div className="record-slot-stack" role="list" aria-label={`${shelf.title} record bin`}>
+          {albums.map((album, index) => (
+            <button
+              key={album.id}
+              role="listitem"
+              className={`record-slot ${activeIndex === index ? 'active' : ''}`}
+              style={{
+                '--slot-index': index,
+                '--slot-color': album.palette?.[0] || '#ff2f92',
+                '--slot-accent': album.palette?.[1] || '#381226',
+              }}
+              onPointerEnter={() => setActiveIndex(index)}
+              onFocus={() => setActiveIndex(index)}
+              onClick={() => onPull(album)}
+              aria-label={`Pull ${album.title} by ${album.artist}`}
+            >
+              <span className="record-top-art">
+                {(album.artwork_small_url || album.artwork_url) && (
+                  <img src={album.artwork_small_url || album.artwork_url} alt="" loading="eager" onError={(event) => { event.currentTarget.style.display = 'none'; }} />
+                )}
+              </span>
+              <span className="record-top-shadow" />
+              <span className="record-slot-label"><b>{album.title}</b><small>{album.artist}</small></span>
+            </button>
+          ))}
+        </div>
+        <div className="bin-hint"><span>move up/down to dig - click to pull the sleeve</span></div>
+      </div>
+    </article>
+  );
+}
+
+function AlbumSleeve3D({ album, index, shelfIndex, onPull, highlighted }) {
+  const [hovered, setHovered] = useState(false);
+  const palette = album.palette || ['#ff2f92', '#4b0035', '#ffd5e9'];
+  const artwork = album.artwork_small_url || album.artwork_url;
+  const x = (index - 4) * 0.72;
+  const z = hovered || highlighted ? -0.32 : 0;
+  const y = hovered || highlighted ? 0.54 : 0.2 + (index % 3) * 0.014;
+
+  return (
+    <group
+      position={[x, y, z]}
+      rotation={[hovered || highlighted ? -0.34 : -0.68, 0, (index % 5 - 2) * 0.012]}
+      onPointerOver={(event) => { event.stopPropagation(); setHovered(true); document.body.style.cursor = 'pointer'; }}
+      onPointerOut={() => { setHovered(false); document.body.style.cursor = ''; }}
+      onClick={(event) => { event.stopPropagation(); onPull(album); }}
+    >
+      <mesh position={[-0.12, -0.03, -0.16]} rotation={[Math.PI / 2, 0, 0]} castShadow>
+        <cylinderGeometry args={[0.9, 0.9, 0.035, 96]} />
+        <meshStandardMaterial color="#050505" roughness={0.44} metalness={0.2} />
+      </mesh>
+      <mesh position={[-0.12, -0.028, -0.156]} rotation={[Math.PI / 2, 0, 0]}>
+        <torusGeometry args={[0.66, 0.006, 8, 96]} />
+        <meshStandardMaterial color="#2f2f2f" roughness={0.8} />
+      </mesh>
+      <mesh castShadow receiveShadow>
+        <boxGeometry args={[0.18, 1.92, 1.92]} />
+        <meshStandardMaterial color={palette[1] || '#2a0835'} roughness={0.72} metalness={0.04} />
+      </mesh>
+      <Html transform position={[0, 0.018, 0.12]} rotation={[0, 0, 0]} center distanceFactor={6.8} zIndexRange={[4, 0]}>
+        <button
+          className={`scene-vinyl-sleeve ${hovered || highlighted ? 'active' : ''}`}
+          onMouseEnter={() => setHovered(true)}
+          onMouseLeave={() => setHovered(false)}
+          onClick={(event) => { event.stopPropagation(); onPull(album); }}
+        >
+          <span className="scene-vinyl-peek" />
+          {artwork ? <img src={artwork} alt={`${album.title} by ${album.artist}`} /> : <i style={{ background: `linear-gradient(135deg, ${palette[0]}, ${palette[1]})` }} />}
+        </button>
+      </Html>
+      {(hovered || highlighted) && (
+        <Html position={[0, 1.15, 0.28]} center distanceFactor={8} zIndexRange={[5, 0]}>
+          <button className="scene-album-tag" onClick={(event) => { event.stopPropagation(); onPull(album); }}>
+            <b>{album.title}</b><span>{album.artist}</span>
+          </button>
+        </Html>
+      )}
+    </group>
+  );
+}
+
+function ShelfBay3D({ shelf, shelfIndex, onPull, highlighted }) {
+  const row = Math.floor(shelfIndex / 2);
+  const col = shelfIndex % 2;
+  const x = (col - 0.5) * 7.1;
+  const z = row * -4.25;
+  return (
+    <group position={[x, 0, z]}>
+      <mesh receiveShadow position={[0, -0.26, 0]}>
+        <boxGeometry args={[5.85, 0.3, 2.65]} />
+        <meshStandardMaterial color={highlighted ? '#9a386f' : '#5b2b39'} roughness={0.7} metalness={0.04} emissive={highlighted ? '#2d001b' : '#14070b'} emissiveIntensity={0.08} />
+      </mesh>
+      <mesh position={[0, 0.42, 1.25]}>
+        <boxGeometry args={[6.02, 1.0, 0.18]} />
+        <meshStandardMaterial color={highlighted ? '#ff2f92' : '#7b3a4b'} roughness={0.52} metalness={0.06} emissive={highlighted ? '#a70065' : '#2b090f'} emissiveIntensity={highlighted ? 0.36 : 0.1} />
+      </mesh>
+      <mesh position={[-3.08, 0.32, 0]}>
+        <boxGeometry args={[0.2, 1.2, 2.75]} />
+        <meshStandardMaterial color="#2a1014" roughness={0.62} />
+      </mesh>
+      <mesh position={[3.08, 0.32, 0]}>
+        <boxGeometry args={[0.2, 1.2, 2.75]} />
+        <meshStandardMaterial color="#2a1014" roughness={0.62} />
+      </mesh>
+      <mesh position={[0, 0.18, -1.32]}>
+        <boxGeometry args={[5.9, 0.14, 0.16]} />
+        <meshStandardMaterial color="#e0aa76" roughness={0.45} metalness={0.08} emissive="#3a1808" emissiveIntensity={0.12} />
+      </mesh>
+      <Html position={[0, 1.12, 1.18]} center distanceFactor={9} zIndexRange={[3, 0]}>
+        <div className={`scene-shelf-label ${highlighted ? 'found' : ''}`}>
+          <span>{shelf.divider}</span><b>{shelf.title}</b>
+        </div>
+      </Html>
+      {(shelf.albums || []).slice(0, 9).map((album, index) => (
+        <AlbumSleeve3D key={album.id} album={album} index={index} shelfIndex={shelfIndex} highlighted={highlighted && index < 2} onPull={onPull} />
+      ))}
+    </group>
+  );
+}
+
+function RecordStoreScene({ shelves = [], onPull, highlightShelfId, expanded = false }) {
+  const posterAlbums = shelves.flatMap((shelf) => shelf.albums || []).filter((album) => album.artwork_small_url || album.artwork_url).slice(0, 18);
+  return (
+    <div className={`store-3d-shell ${expanded ? 'expanded' : ''}`}>
+      <Canvas shadows camera={{ position: [0, 4.7, 10.4], fov: 48 }}>
+        <color attach="background" args={['#2a071f']} />
+        <fog attach="fog" args={['#2a071f', 10, 24]} />
+        <ambientLight intensity={1.08} />
+        <spotLight position={[0, 7.5, 4.5]} angle={0.72} penumbra={0.72} intensity={2.4} castShadow />
+        <pointLight position={[-5, 3, 1]} color="#ff2f92" intensity={1.2} />
+        <pointLight position={[5, 2, -4]} color="#ffb86b" intensity={1.15} />
+        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.42, -4.6]} receiveShadow>
+          <planeGeometry args={[18, 15]} />
+          <meshStandardMaterial color="#321721" roughness={0.86} />
+        </mesh>
+        <mesh position={[0, 2.45, -9.3]} receiveShadow>
+          <boxGeometry args={[18, 5.5, 0.18]} />
+          <meshStandardMaterial color="#4a1830" roughness={0.8} emissive="#120009" emissiveIntensity={0.08} />
+        </mesh>
+        {posterAlbums.map((album, index) => (
+          <Html key={`${album.id}-poster`} transform position={[-7.4 + (index % 9) * 1.85, 3.72 - Math.floor(index / 9) * 1.25, -9.16]} center distanceFactor={7.5} zIndexRange={[1, 0]}>
+            <div className="scene-wall-poster"><img src={album.artwork_small_url || album.artwork_url} alt="" /></div>
+          </Html>
+        ))}
+        {[0, 1, 2].map((index) => (
+          <mesh key={index} position={[-5.8 + index * 5.8, 4.95, -3.1 - index * 1.1]} rotation={[0, 0, 0]}>
+            <boxGeometry args={[2.6, 0.055, 0.07]} />
+            <meshStandardMaterial color="#ffd5a3" emissive="#ffb15c" emissiveIntensity={1.4} />
+          </mesh>
+        ))}
+        {shelves.map((shelf, index) => (
+          <ShelfBay3D key={shelf.id} shelf={shelf} shelfIndex={index} highlighted={shelf.id === highlightShelfId} onPull={onPull} />
+        ))}
+        <OrbitControls enablePan={false} minDistance={7.2} maxDistance={15.5} minPolarAngle={0.42} maxPolarAngle={1.18} target={[0, 0.28, -4.4]} />
+      </Canvas>
+    </div>
+  );
+}
+
 function PulledAlbum({ album, loading, inBag, onClose, onBag }) {
   const [side, setSide] = useState('front');
+  const [context, setContext] = useState(null);
   useEffect(() => setSide('front'), [album?.id]);
+  useEffect(() => {
+    setContext(null);
+    if (!album?.id) return;
+    api(`/albums/${album.id}/context`).then((data) => setContext(data.genius)).catch(() => {});
+  }, [album?.id]);
   if (!album) return null;
   return (
     <div className="pull-backdrop" onClick={onClose}>
@@ -145,7 +367,16 @@ function PulledAlbum({ album, loading, inBag, onClose, onBag }) {
           <div className="album-tags">{album.genres?.map((genre) => <span key={genre}>{genre}</span>)}</div>
           {!!album.media_images?.length && <div className="pressing-gallery">{album.media_images.map((image, index) => <img key={image} src={image} alt={`Pressing artwork ${index + 1} for ${album.title}`} />)}</div>}
           {loading && <p className="catalog-search">Ear Boy is checking the sleeve and finding a playable pressing…</p>}
+          {!loading && album.catalog_status === 'preview_adjacent' && <p className="catalog-search">Exact pressing audio was elusive, so Ear Boy found adjacent preview grooves for the turntable.</p>}
           {!loading && album.catalog_status === 'not_found' && <p className="catalog-search">No preview pressing found. The sleeve can still come home.</p>}
+          <ListenElsewhere album={album} />
+          {context && (
+            <div className="genius-context">
+              <p className="eyebrow">Genius context</p>
+              {context.match ? <a href={context.match.song_url} target="_blank" rel="noreferrer">{context.match.title}</a> : <a href={context.search_url} target="_blank" rel="noreferrer">search this record on Genius</a>}
+              <small>{context.note || 'Metadata links only; lyrics stay on Genius.'}</small>
+            </div>
+          )}
           <button className={`bag-it ${inBag ? 'already-bagged' : ''}`} onClick={() => onBag(album)} disabled={inBag}>
             {inBag ? 'shortlisted in your vinyl bag' : 'slide into vinyl bag · no commitment yet'}
           </button>
@@ -162,34 +393,60 @@ function RecordStore({ bag, setBag, setView, setMemory }) {
   const inFlightRef = useRef({});
   const [resolving, setResolving] = useState(false);
   const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+  const [highlightShelfId, setHighlightShelfId] = useState('');
+  const [searchMessage, setSearchMessage] = useState('');
+  const [stockingArt, setStockingArt] = useState(false);
+  const [expandedScene, setExpandedScene] = useState(false);
+  const [storeSeed, setStoreSeed] = useState(() => crypto.randomUUID?.() || `${Date.now()}`);
+  const [orders, setOrders] = useState(() => {
+    try { return JSON.parse(localStorage.getItem('earprint-special-orders') || '[]'); } catch { return []; }
+  });
 
   useEffect(() => {
-    api('/store').then((data) => {
-      setStore(data);
+    let cancelled = false;
+    const params = new URLSearchParams({ seed: storeSeed });
+    if (orders.length) params.set('orders', orders.slice(-3).join('||'));
+    setError('');
+    setStore(null);
+    setStockingArt(true);
+    api(`/store?${params.toString()}`).then(async (data) => {
       setMemory(data.memory);
-      const unresolved = data.shelves
-        .flatMap((shelf) => shelf.albums)
-        .filter((album) => !album.artwork_url)
+      const allAlbums = data.shelves.flatMap((shelf) => shelf.albums);
+      const unresolved = allAlbums
+        .filter((album) => !album.artwork_url || !album.artwork_small_url)
         .map((album) => album.id)
-        .slice(0, 24);
-      if (!unresolved.length) return;
-      api('/albums/enrich', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids: unresolved }),
-      }).then((result) => {
+        .slice(0, 96);
+      let nextStore = data;
+      if (unresolved.length) {
+        const result = await api('/albums/enrich', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ids: unresolved }),
+        });
         const hydrated = Object.fromEntries((result.albums || []).map((album) => [album.id, album]));
         Object.assign(resolvedRef.current, hydrated);
-        setStore((current) => current ? ({
-          ...current,
-          shelves: current.shelves.map((shelf) => ({
+        nextStore = {
+          ...data,
+          shelves: data.shelves.map((shelf) => ({
             ...shelf,
             albums: shelf.albums.map((album) => hydrated[album.id] || album),
           })),
-        }) : current);
-      }).catch(() => {});
-    }).catch((err) => setError(err.message));
-  }, [setMemory]);
+        };
+      }
+      await preloadImages(nextStore.shelves.flatMap((shelf) => shelf.albums).map((album) => album.artwork_small_url || album.artwork_url));
+      if (!cancelled) {
+        setStore(nextStore);
+        setStockingArt(false);
+      }
+    }).catch((err) => {
+      if (!cancelled) {
+        setError(err.message);
+        setStockingArt(false);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [setMemory, storeSeed, orders]);
 
   const resolveAlbum = useCallback(async (album) => {
     if (!album) return album;
@@ -225,18 +482,89 @@ function RecordStore({ bag, setBag, setView, setMemory }) {
     setBag([...bag, album]);
   }
 
+  function refreshStock() {
+    setSelected(null);
+    setHighlightShelfId('');
+    setSearchMessage(orders.length ? 'Ear Boy is restocking, including the special-order pile.' : 'Ear Boy is restocking the room.');
+    setStoreSeed(crypto.randomUUID?.() || `${Date.now()}`);
+  }
+
+  function orderFromEarBoy() {
+    const request = query.trim();
+    if (!request) return;
+    const nextOrders = [...orders.filter((item) => item.toLowerCase() !== request.toLowerCase()), request].slice(-3);
+    setOrders(nextOrders);
+    localStorage.setItem('earprint-special-orders', JSON.stringify(nextOrders));
+    setSearchMessage(`Ear Boy scribbled “${request}” behind the counter. Hit refresh stock and check the special-order shelf.`);
+  }
+
+  function normalize(value = '') {
+    return value.toString().toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  function guideSearch(event) {
+    event.preventDefault();
+    if (!store || !query.trim()) {
+      setSearchMessage('');
+      setHighlightShelfId('');
+      return;
+    }
+    const needle = normalize(query);
+    let best = null;
+    store.shelves.forEach((shelf) => {
+      const shelfText = normalize(`${shelf.title} ${shelf.subtitle} ${shelf.divider}`);
+      const shelfScore = shelfText.includes(needle) ? 4 : 0;
+      shelf.albums.forEach((album) => {
+        const title = normalize(album.title);
+        const artist = normalize(album.artist);
+        const genres = normalize([album.genre, ...(album.genres || [])].join(' '));
+        let score = shelfScore;
+        if (title === needle || `${title} ${artist}`.includes(needle)) score += 12;
+        else if (title.includes(needle)) score += 8;
+        if (artist.includes(needle)) score += 5;
+        if (genres.includes(needle)) score += 3;
+        if (!best || score > best.score) best = { score, shelf, album };
+      });
+    });
+    if (!best || best.score <= 0) {
+      setSearchMessage(`Ear Boy couldn't find that in today's bins yet. Ask him to order it and it can show up on the next refresh.`);
+      setHighlightShelfId('');
+      return;
+    }
+    setHighlightShelfId(best.shelf.id);
+    setSearchMessage(`Ear Boy points you toward ${best.shelf.title}. Pull around there for ${best.album.title} by ${best.album.artist}.`);
+    window.requestAnimationFrame(() => {
+      document.getElementById(`shelf-${best.shelf.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+  }
+
   return (
-    <section className="record-store">
+    <section className={`record-store ${selected ? 'inspecting-record' : ''}`}>
       <header className="store-marquee">
-        <div><p className="eyebrow">earprint v0.3.2 · the store is learning</p><h1>Ear Boy’s Back Room</h1><p>Dig from above. The Megamix gets one row; the rest of the shop wanders around what you deliberately teach Ear Boy.</p></div>
+        <div><p className="eyebrow">earprint v0.3.3 · physical digging pass</p><h1>Ear Boy’s Back Room</h1><p>Move through packed purple bins from above. Search points you toward the right shelf; you still pull the record yourself.</p></div>
         <Mascot small />
       </header>
+      <form className="store-search" onSubmit={guideSearch}>
+        <label>
+          <span>ask the clerk</span>
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Crash Charli XCX, ambient dub, glossy pop..." />
+        </label>
+        <button type="submit">point me to the shelf</button>
+        <button type="button" onClick={refreshStock}>refresh stock</button>
+      </form>
+      {searchMessage && <p className="store-search-message">{searchMessage} {searchMessage.includes("couldn't find") && <button onClick={orderFromEarBoy}>ask Ear Boy to order it</button>}</p>}
       {store && <div className="store-stats"><span>{store.profile.album_count} albums from the Megamix</span><span>{store.profile.deep_cut_count} dusty finds</span><span>{store.profile.full_album_count} whole-record favorites</span></div>}
       {error && <p className="error-message">{error}</p>}
-      {!store && !error && <div className="crate-loading"><Mascot listening small /><b>Unlocking the back room…</b></div>}
-      <div className="store-floor">
-        {store?.shelves.map((shelf) => <CrateShelf key={shelf.id} shelf={shelf} onPull={pull} />)}
-      </div>
+      {!store && !error && <div className="crate-loading"><Mascot listening small /><b>{stockingArt ? 'Stocking sleeves and loading cover art…' : 'Unlocking the back room…'}</b></div>}
+      {store && (
+        <>
+          <div className="scene-toolbar">
+            <span>{expandedScene ? 'big room view' : 'counter view'}</span>
+            <button type="button" onClick={() => setExpandedScene(!expandedScene)}>{expandedScene ? 'shrink the room' : 'expand the room'}</button>
+          </div>
+          <RecordStoreScene shelves={store.shelves} highlightShelfId={highlightShelfId} onPull={pull} expanded={expandedScene} />
+        </>
+      )}
       <VinylBag albums={bag} onOpen={() => setView('turntable')} />
       <PulledAlbum
         album={selected}
@@ -255,6 +583,7 @@ function TurntableRoom({ bag, setBag, setMemory }) {
   const [needlePosition, setNeedlePosition] = useState(22);
   const [pushing, setPushing] = useState(false);
   const [message, setMessage] = useState('');
+  const [pushIntensity, setPushIntensity] = useState(72);
   const audioRef = useRef(null);
   const selected = bag.find((album) => album.id === selectedId) || bag[0];
 
@@ -294,7 +623,7 @@ function TurntableRoom({ bag, setBag, setMemory }) {
       const data = await api('/crate/feedback', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ reaction, item: selected }),
+        body: JSON.stringify({ reaction, item: { ...selected, push_intensity: reaction === 'push' ? pushIntensity : undefined } }),
       });
       setMemory(data.memory);
       setMessage(reaction === 'push' ? 'Ear Boy felt that. The shop will bend toward it.' : 'Noted gently. The shop will lean away, not slam the door.');
@@ -384,16 +713,21 @@ function TurntableRoom({ bag, setBag, setMemory }) {
           <div className="needle-tracks">
             {(selected?.preview_tracks || []).length ? selected.preview_tracks.map((track, index) => (
               <button key={`${track.title}-${index}`} className={playing?.preview_url === track.preview_url ? 'active' : ''} onClick={() => spin(track)}>
-                <span>{track.track_number || index + 1}</span><b>{track.title}</b><i>drop here</i>
+                <span>{track.track_number || index + 1}</span><b>{track.title}</b><i>{track.preview_source === 'adjacent' ? 'adjacent groove' : 'drop here'}</i>
               </button>
             )) : <p>This pressing has no preview grooves. You can still push it if the record already means something to you.</p>}
           </div>
+          <ListenElsewhere album={selected} />
           <div className="earboy-feed">
             <div><Mascot small listening={pushing} /><span className="feed-slot">PUSH HERE</span></div>
             <div>
               <p className="eyebrow">teach the creature</p>
               <h3>Does this belong inside Ear Boy’s head?</h3>
               <p>Push is a strong yes. “Not for me” is a light negative. Returning it is neutral.</p>
+              <div className="push-gauge" style={{ '--push-intensity': pushIntensity }}>
+                <div className="gauge-face"><i /><b>{pushIntensity}</b><span>{pushIntensity > 88 ? 'identity record' : pushIntensity > 68 ? 'heavy yes' : pushIntensity > 42 ? 'curious yes' : 'tiny signal'}</span></div>
+                <input type="range" min="1" max="100" value={pushIntensity} onChange={(event) => setPushIntensity(Number(event.target.value))} aria-label="Push intensity" />
+              </div>
               <div className="taste-actions">
                 <button className="push-record" onClick={() => remember('push')}>push into his ears</button>
                 <button onClick={() => remember('reject')}>not for me</button>
@@ -503,7 +837,7 @@ function ListenLab({ producerMode, setMemory }) {
       <div className="listen-hero">
         <Mascot listening={status === 'loading'} />
         <br />
-        <p className="eyebrow">v0.3.2 experimental listening room</p>
+        <p className="eyebrow">v0.3.3 experimental listening room</p>
         <h1>Earprint</h1>
         <br />
         <p>Every track becomes a private sonic fingerprint. Audio is deleted after analysis; the musical shape stays local.</p>
@@ -547,12 +881,24 @@ function MemoryRoom({ memory, refreshMemory }) {
 
   const influences = (details?.feedback || []).filter((entry) => ['push', 'keep'].includes(entry.reaction)).reverse();
   const history = [...(details?.history || [])].reverse().slice(0, 12);
+  const taste = memory?.taste_analysis || {};
   return (
     <section className="memory-room">
       <header><Mascot small listening={Boolean(memory?.pushed)} /><div><p className="eyebrow">inside the creature · editable memory</p><h1>What Ear Boy hears in you.</h1><p>{memory?.message}</p></div></header>
       <div className="memory-stats">
-        {[['records pushed', memory?.pushed], ['curious spins', memory?.spun], ['your analyzed tracks', memory?.catalog_size], ['store visits', memory?.sessions]].map(([label, value]) => <div key={label}><b>{value || 0}</b><span>{label}</span></div>)}
+        {[['records pushed', memory?.pushed], ['avg push heat', memory?.average_push_intensity], ['curious spins', memory?.spun], ['your analyzed tracks', memory?.catalog_size]].map(([label, value]) => <div key={label}><b>{value || 0}</b><span>{label}</span></div>)}
       </div>
+      <section className="taste-analysis">
+        <p className="eyebrow">huge taste read</p>
+        <h2>{taste.headline || 'Ear Boy is still forming the sentence.'}</h2>
+        <p>{taste.story || 'Push a few records and this room will start talking back in more personal language.'}</p>
+        {!!taste.texture_words?.length && <div className="texture-cloud">{taste.texture_words.map((word) => <span key={word}>{word}</span>)}</div>}
+        <div className="taste-columns">
+          <article><h3>Patterns he hears</h3>{(taste.patterns || []).map((item) => <p key={item}>{item}</p>)}</article>
+          <article><h3>Contradictions / left turns</h3>{(taste.contrasts || ['The contradictions will appear once you push across a few different shelves.']).map((item) => <p key={item}>{item}</p>)}</article>
+          <article><h3>Why future records may hit</h3>{(taste.because_you_like || []).map((item) => <p key={item}>{item}</p>)}</article>
+        </div>
+      </section>
       <div className="memory-grid">
         <article className="brain-card">
           <p className="eyebrow">current gravity</p>
@@ -617,7 +963,7 @@ function App() {
       {view === 'store' && <RecordStore bag={bag} setBag={setBag} setView={setView} setMemory={setMemory} />}
       {view === 'turntable' && <TurntableRoom bag={bag} setBag={setBag} setMemory={setMemory} />}
       {view === 'memory' && <MemoryRoom memory={memory} refreshMemory={refreshMemory} />}
-      <footer>Earprint v0.3.2 · the taste algorithm quietly stocks the store · strange on purpose</footer>
+      <footer>Earprint v0.3.3 · the taste algorithm quietly stocks the store · strange on purpose</footer>
     </main>
   );
 }

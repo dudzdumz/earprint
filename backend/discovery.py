@@ -41,6 +41,69 @@ def _request_json(url: str) -> dict[str, Any]:
         return json.load(response)
 
 
+def _preview_tracks_from_results(results: list[dict[str, Any]], limit: int = 5) -> list[dict[str, Any]]:
+    previews = []
+    seen: set[str] = set()
+    for item in results:
+        preview_url = item.get("previewUrl")
+        title = item.get("trackName") or item.get("collectionName") or "Unknown track"
+        if not preview_url or preview_url in seen:
+            continue
+        seen.add(preview_url)
+        previews.append({
+            "title": title,
+            "preview_url": preview_url,
+            "track_number": item.get("trackNumber"),
+            "duration_ms": item.get("trackTimeMillis"),
+            "preview_source": "apple",
+        })
+        if len(previews) >= limit:
+            break
+    return previews
+
+
+def _fallback_previews(album: dict[str, Any]) -> list[dict[str, Any]]:
+    """Find playable grooves even when the exact Apple album edition is missing."""
+    searches = [
+        f"{album['artist']} {album['title']}",
+        f"{album['artist']} {album.get('genre', '')}",
+        album["artist"],
+    ]
+    for term in searches:
+        query = urlencode({
+            "term": term,
+            "country": "US",
+            "media": "music",
+            "entity": "song",
+            "limit": 18,
+            "explicit": "Yes",
+        })
+        try:
+            payload = _request_json(f"https://itunes.apple.com/search?{query}")
+        except (HTTPError, OSError, TimeoutError, ValueError, json.JSONDecodeError):
+            continue
+        previews = _preview_tracks_from_results(payload.get("results", []))
+        if previews:
+            return [{**preview, "preview_source": "adjacent"} for preview in previews]
+    return []
+
+
+def _external_links(album: dict[str, Any], apple_url: str = "") -> dict[str, Any]:
+    query = f"{album.get('artist', '')} {album.get('title', '')}".strip()
+    encoded = urlencode({"q": query})
+    plus = query.replace(" ", "+")
+    return {
+        "apple_music_url": apple_url,
+        "spotify_url": f"https://open.spotify.com/search/{plus}",
+        "bandcamp_url": f"https://bandcamp.com/search?{encoded}",
+        "external_search_urls": {
+            "spotify": f"https://open.spotify.com/search/{plus}",
+            "apple_music": apple_url or f"https://music.apple.com/us/search?term={plus}",
+            "bandcamp": f"https://bandcamp.com/search?{encoded}",
+        },
+    }
+
+
 def _cover_art(album: dict[str, Any]) -> dict[str, Any]:
     release_group_id = album.get("musicbrainz_release_group_id")
     if not release_group_id:
@@ -86,7 +149,13 @@ def enrich_album(album: dict[str, Any]) -> dict[str, Any]:
     candidates = payload.get("results", [])
     best = max(candidates, key=lambda item: _score_match(item, album["artist"], album["title"]), default=None)
     if not best or _score_match(best, album["artist"], album["title"]) < 0.58:
-        result = {**cover_art, "catalog_status": "not_found"}
+        fallback_previews = _fallback_previews(album)
+        result = {
+            **cover_art,
+            **_external_links(album),
+            "preview_tracks": fallback_previews,
+            "catalog_status": "preview_adjacent" if fallback_previews else "not_found",
+        }
         _album_cache[album_id] = (time.time(), result)
         return {**album, **result}
 
@@ -108,24 +177,20 @@ def enrich_album(album: dict[str, Any]) -> dict[str, Any]:
             -(item.get("trackNumber") or 999),
         )
     )
-    previews = [
-        {
-            "title": item.get("trackName") or "Unknown track",
-            "preview_url": item.get("previewUrl"),
-            "track_number": item.get("trackNumber"),
-            "duration_ms": item.get("trackTimeMillis"),
-        }
-        for item in tracks[:5]
-    ]
+    previews = _preview_tracks_from_results(tracks)
+    if not previews:
+        previews = _fallback_previews(album)
     artwork = (best.get("artworkUrl100") or "").replace("100x100bb", "900x900bb")
+    has_adjacent_previews = any(track.get("preview_source") == "adjacent" for track in previews)
     result = {
         **cover_art,
+        **_external_links(album, best.get("collectionViewUrl") or ""),
         "artwork_url": cover_art.get("artwork_url") or album.get("artwork_url") or artwork,
         "artwork_small_url": cover_art.get("artwork_small_url") or album.get("artwork_small_url") or artwork,
         "label_artwork_url": (cover_art.get("media_images") or [artwork or album.get("artwork_url", "")])[0],
         "preview_tracks": previews,
         "store_url": best.get("collectionViewUrl") or "",
-        "catalog_status": "matched",
+        "catalog_status": "preview_adjacent" if has_adjacent_previews else ("matched" if previews else "not_found"),
         "catalog_album": best.get("collectionName") or album["title"],
         "catalog_artist": best.get("artistName") or album["artist"],
         "track_count": best.get("trackCount") or len(album.get("tracks", [])),

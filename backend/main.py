@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from audio_analyzer import analyze_audio_file
 from discovery import GENRES, enrich_album
 from discovery_catalog import DiscoveryCatalog
+from genius import genius_context
 from memory_store import EarBoyMemory
 from ml_engine import (
     EMBEDDING_VERSION,
@@ -40,7 +41,7 @@ discovery = DiscoveryCatalog(DATA_DIR / "discovery_catalog.json")
 
 app = FastAPI(
     title="Earprint Lab API",
-    version="0.3.2-experimental",
+    version="0.3.3-experimental",
     description="Local-first audio fingerprints, crate digging, taste learning, and producer comparisons.",
 )
 
@@ -64,7 +65,7 @@ class CrateFeedback(BaseModel):
 
 
 class AlbumBatch(BaseModel):
-    ids: list[str] = Field(max_length=24)
+    ids: list[str] = Field(max_length=96)
 
 
 def _safe_name(name: str) -> str:
@@ -199,7 +200,7 @@ def _analyze_saved(
 
 @app.get("/")
 def root() -> dict[str, str]:
-    return {"message": "Earprint Lab is listening.", "version": "0.3.2-experimental"}
+    return {"message": "Earprint Lab is listening.", "version": "0.3.3-experimental"}
 
 
 @app.get("/health")
@@ -236,7 +237,7 @@ def get_memory() -> dict[str, Any]:
 
 
 @app.get("/store")
-async def record_store(seed: str = "") -> dict[str, Any]:
+async def record_store(seed: str = "", orders: str = "") -> dict[str, Any]:
     session_seed = seed.strip() or uuid4().hex
     memory.open_session()
     summary = memory.summary()
@@ -253,11 +254,27 @@ async def record_store(seed: str = "") -> dict[str, Any]:
         "subtitle": "One founding row. The rest of the shop is allowed to wander.",
         "divider": "FOUNDING CRATE",
     }
+    ordered_shelves = []
+    ordered_queries = [query.strip() for query in orders.split("||") if query.strip()][:3]
+    for index, query_text in enumerate(ordered_queries, start=1):
+        try:
+            ordered = await asyncio.to_thread(discovery.order, query_text, session_seed, 8)
+        except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
+            ordered = []
+        if ordered:
+            ordered_shelves.append({
+                "id": f"special-order-{index}",
+                "title": f"Special Order: {query_text}",
+                "subtitle": "Ear Boy found a few copies after you asked the clerk.",
+                "divider": "ORDERED IN",
+                "discovery_tag": "special order",
+                "albums": ordered,
+            })
     return {
-        "version": "0.3.2",
+        "version": "0.3.3",
         "session_seed": session_seed,
         "store_name": "Ear Boy's Back Room",
-        "shelves": [shushinga_shelf, *discovery_shelves],
+        "shelves": [*ordered_shelves, shushinga_shelf, *discovery_shelves],
         "profile": shushinga.profile(),
         "memory": summary,
     }
@@ -273,6 +290,18 @@ async def album_detail(album_id: str) -> dict[str, Any]:
     except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
         resolved = {**album, "catalog_status": "offline"}
     return {"album": resolved}
+
+
+@app.get("/albums/{album_id}/context")
+async def album_context(album_id: str) -> dict[str, Any]:
+    album = shushinga.album(album_id) or discovery.album(album_id)
+    if not album:
+        raise HTTPException(status_code=404, detail="That record is no longer in this crate.")
+    try:
+        context = await asyncio.to_thread(genius_context, album)
+    except (OSError, TimeoutError, ValueError, json.JSONDecodeError):
+        context = {"enabled": False, "search_url": "", "note": "Genius context is unavailable right now."}
+    return {"genius": context}
 
 
 @app.post("/albums/enrich")

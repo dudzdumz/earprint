@@ -150,6 +150,41 @@ class DiscoveryCatalog:
             self._save()
         return albums[:limit]
 
+    def order(self, query_text: str, seed: str, limit: int = 8) -> list[dict[str, Any]]:
+        """Stock a tiny special-order shelf from a user search phrase."""
+        normalized = " ".join(query_text.strip().lower().split())
+        if not normalized:
+            return []
+        cache_key = f"order:{normalized}"
+        cached = self.queries.get(cache_key)
+        if cached and time.time() - cached.get("saved_at", 0) < 604800:
+            return [self.albums[item_id] for item_id in cached.get("ids", []) if item_id in self.albums][:limit]
+
+        params = urlencode({
+            "query": f'primarytype:album AND ({normalized})',
+            "fmt": "json",
+            "limit": 20,
+            "offset": 0,
+        })
+        time.sleep(1.05)
+        payload = self._request_json(f"https://musicbrainz.org/ws/2/release-group?{params}")
+        albums = [
+            album for album in (self._album(item, "special order") for item in payload.get("release-groups", []))
+            if album
+        ]
+        rng = random.Random(f"{seed}|order|{normalized}")
+        rng.shuffle(albums)
+        for album in albums:
+            album["source"] = "Ear Boy's special order shelf"
+            album["staff_note"] = f"Ordered after you asked the clerk for “{query_text.strip()}.”"
+            album["palette"] = ["#ff4fc3", "#28104d", "#ffd7f5"]
+        with self.lock:
+            for album in albums:
+                self.albums[album["id"]] = album
+            self.queries[cache_key] = {"saved_at": time.time(), "ids": [album["id"] for album in albums]}
+            self._save()
+        return albums[:limit]
+
     def album(self, album_id: str) -> dict[str, Any] | None:
         return self.albums.get(album_id)
 
